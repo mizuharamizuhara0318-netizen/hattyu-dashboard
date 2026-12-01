@@ -313,7 +313,7 @@ def sync_all_files_from_gdrive(order_url: str, kakuho_url: str = "", master_r_ur
     m_mr = re.search(r'/d/([a-zA-Z0-9_-]+)', master_r_url or "")
     target_mr_id = m_mr.group(1) if m_mr else ""
 
-    service = get_gdrive_service()
+    service, sa_email, auth_err = get_gdrive_service()
 
     result = {
         "main_bytes": None,
@@ -329,23 +329,21 @@ def sync_all_files_from_gdrive(order_url: str, kakuho_url: str = "", master_r_ur
     }
 
     if target_ord_id:
-        b_main, src_lbl = download_file_by_id(service, target_ord_id)
+        b_main, src_lbl, err_msg = download_file_by_id(service, target_ord_id)
         if b_main:
-            if b_main:
-    result["main_bytes"] = b_main
-    result["source_label"] = src_lbl
-else:
-    result["error_detail"] = f"発注検討表(ID: {target_ord_id})取得失敗 / 認証: {sa_email or auth_err} / 詳細: {err_msg}"
-            result["error_detail"] = f"発注検討表(ID: {target_ord_id})にアクセスできませんでした。（Secrets認証: {has_secret}）"
+            result["main_bytes"] = b_main
+            result["source_label"] = src_lbl
+        else:
+            result["error_detail"] = f"発注検討表(ID: {target_ord_id})取得失敗 / 認証: {sa_email or auth_err} / 詳細: {err_msg}"
 
     if target_kak_id:
-        b_kak, _ = download_file_by_id(service, target_kak_id)
+        b_kak, _, _ = download_file_by_id(service, target_kak_id)
         if b_kak:
             result["yayoi_bytes"] = b_kak
             result["yayoi_filename"] = "GDrive(URL指定: 在庫確保)"
 
     if target_mr_id:
-        b_mr, _ = download_file_by_id(service, target_mr_id)
+        b_mr, _, _ = download_file_by_id(service, target_mr_id)
         if b_mr:
             result["order_r_bytes"] = b_mr
             result["order_r_filename"] = "GDrive(URL指定: order_r)"
@@ -375,17 +373,17 @@ else:
                 if fname.startswith("~$"):
                     continue
                 if result["yayoi_bytes"] is None and "在庫確保" in fname:
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["yayoi_bytes"] = b
                         result["yayoi_filename"] = f"GDrive: {fname}"
                 elif result["order_r_bytes"] is None and ("order_r" in fname.lower() or "新原価" in fname):
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["order_r_bytes"] = b
                         result["order_r_filename"] = f"GDrive: {fname}"
                 elif "ロジザード" in fname and fname.lower().endswith(".csv") and len(result["roji_csv_list"]) < 4:
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["roji_csv_list"].append((fname, b))
 
@@ -395,21 +393,22 @@ else:
                 if fname.startswith("~$"):
                     continue
                 if result["main_bytes"] is None and "発注検討表" in fname:
-                    b, lbl = download_file_by_id(service, fid)
+                    b, lbl, _ = download_file_by_id(service, fid)
                     if b:
                         result["main_bytes"] = b
                         result["source_label"] = f"{lbl}: {fname}"
+                        result["error_detail"] = ""
                 elif result["yayoi_bytes"] is None and any(k in fname for k in ["弥生確保", "確保リスト"]):
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["yayoi_bytes"] = b
                         result["yayoi_filename"] = f"GDrive: {fname}"
                 elif result["comp_bytes"] is None and ("弥生会社名" in fname or "得意先" in fname):
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["comp_bytes"] = b
                 elif result["item_bytes"] is None and ("弥生商品番号" in fname or "商品番号" in fname):
-                    b, _ = download_file_by_id(service, fid)
+                    b, _, _ = download_file_by_id(service, fid)
                     if b:
                         result["item_bytes"] = b
         except Exception:
