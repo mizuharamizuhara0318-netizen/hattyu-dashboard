@@ -98,7 +98,7 @@ def clean_str(val):
 
 def normalize_code(val):
     s = clean_str(val).upper()
-    return s.replace(" ", "").replace("\u3000", "").replace("－", "-").replace("ー", "-").replace("―", "-"))
+        return s.replace(" ", "").replace("\u3000", "").replace("－", "-").replace("ー", "-").replace("―", "-"))
 
 def to_num(val):
     if is_na_val(val):
