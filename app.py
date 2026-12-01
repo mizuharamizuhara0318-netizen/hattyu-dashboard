@@ -98,7 +98,7 @@ def clean_str(val):
 
 def normalize_code(val):
     s = clean_str(val).upper()
-    return s.replace(" ", "").replace(" ", "").replace("－", "-").replace("ー", "-").replace("―", "-")
+    return s.replace(" ", "").replace("\u3000", "").replace("－", "-").replace("ー", "-").replace("―", "-"))
 
 def to_num(val):
     if is_na_val(val):
@@ -248,15 +248,18 @@ def get_gdrive_service():
         from googleapiclient.discovery import build
         creds_info = get_gdrive_creds_info()
         if creds_info:
+            if "private_key" in creds_info and isinstance(creds_info["private_key"], str):
+                creds_info["private_key"] = creds_info["private_key"].replace("\\n", "\n")
             creds = service_account.Credentials.from_service_account_info(
                 creds_info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
             )
-            return build("drive", "v3", credentials=creds)
-    except Exception:
-        pass
-    return None
+            return build("drive", "v3", credentials=creds, cache_discovery=False), creds_info.get("client_email", ""), ""
+        return None, "", "Secretsにサービスアカウント情報が見つかりません"
+    except Exception as e:
+        return None, "", f"認証初期化エラー: {e}"
 
 def download_file_by_id(service, file_id: str):
+    last_err = ""
     if service is not None:
         from googleapiclient.http import MediaIoBaseDownload
         try:
@@ -267,8 +270,9 @@ def download_file_by_id(service, file_id: str):
             while not done:
                 _, done = downloader.next_chunk()
             if len(fh.getvalue()) > 0:
-                return fh.getvalue(), "Google Drive API"
-        except Exception:
+                return fh.getvalue(), "Google Drive API", ""
+        except Exception as e1:
+            last_err = str(e1)
             try:
                 req = service.files().export_media(
                     fileId=file_id,
@@ -280,9 +284,9 @@ def download_file_by_id(service, file_id: str):
                 while not done:
                     _, done = downloader.next_chunk()
                 if len(fh.getvalue()) > 0:
-                    return fh.getvalue(), "Google Drive API (スプレッドシート)"
-            except Exception:
-                pass
+                    return fh.getvalue(), "Google Drive API (スプレッドシート)", ""
+            except Exception as e2:
+                last_err = f"{e1} / export: {e2}"
 
     dl_urls = [
         f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=xlsx",
@@ -295,10 +299,10 @@ def download_file_by_id(service, file_id: str):
             with urllib.request.urlopen(req, timeout=20) as resp:
                 data = resp.read()
                 if len(data) > 500 and data[:2] == b'PK':
-                    return data, "Googleドライブ共有リンク"
+                    return data, "Googleドライブ共有リンク", ""
         except Exception:
             continue
-    return None, None
+    return None, None, last_err
 
 @st.cache_data(ttl=3600, show_spinner="☁️ Googleドライブから発注検討表・在庫確保・order_r（新原価）・ロジザード在庫を同期中...")
 def sync_all_files_from_gdrive(order_url: str, kakuho_url: str = "", master_r_url: str = ""):
@@ -327,10 +331,11 @@ def sync_all_files_from_gdrive(order_url: str, kakuho_url: str = "", master_r_ur
     if target_ord_id:
         b_main, src_lbl = download_file_by_id(service, target_ord_id)
         if b_main:
-            result["main_bytes"] = b_main
-            result["source_label"] = src_lbl
-        else:
-            has_secret = "設定あり" if service is not None else "未設定"
+            if b_main:
+    result["main_bytes"] = b_main
+    result["source_label"] = src_lbl
+else:
+    result["error_detail"] = f"発注検討表(ID: {target_ord_id})取得失敗 / 認証: {sa_email or auth_err} / 詳細: {err_msg}"
             result["error_detail"] = f"発注検討表(ID: {target_ord_id})にアクセスできませんでした。（Secrets認証: {has_secret}）"
 
     if target_kak_id:
@@ -921,12 +926,6 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
     prev_w_qty_map = df_prev_w.groupby("code_norm")["qty"].sum().round().astype(int).to_dict() if not df_prev_w.empty else {}
     konki_qty_map = df_konki.groupby("code_norm")["qty"].sum().round().astype(int).to_dict() if not df_konki.empty else {}
     konki_amt_map = df_konki.groupby("code_norm")["amount"].sum().round().astype(int).to_dict() if not df_konki.empty else {}
-
-    # ★ 74期・75期・76期・77期のCSV合計値マップも作成（表とPOPの完全一致用）
-    ki_qty_maps = {}
-    for ki_lbl in ["74期", "75期", "76期", "77期"]:
-        sub_k = df_all[df_all["ki"] == ki_lbl]
-        ki_qty_maps[ki_lbl] = sub_k.groupby("code_norm")["qty"].sum().round().astype(int).to_dict() if not sub_k.empty else {}
 
     # ★ 上位50社で切らずに全社を出力（POP内の合計と表の数字が1個もズレないようにする）
     def make_rank_list(sub_df):
