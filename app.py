@@ -1807,7 +1807,29 @@ with tab1:
             cursor: pointer; border: none; background: #2563eb; color: #fff;
         }}
         .btn-download:hover {{ background: #1d4ed8; }}
-        .table-wrap {{ width: 100%; height: 620px; overflow: auto; border: 1px solid #94a3b8; position: relative; }}
+        .table-wrap {{
+    width: 100%;
+    height: 620px;
+    overflow: auto;
+    border: 1px solid #94a3b8;
+    position: relative;
+}}
+.table-wrap::-webkit-scrollbar {{
+    height: 22px;
+    width: 18px;
+}}
+.table-wrap::-webkit-scrollbar-track {{
+    background: #e2e8f0;
+    border-radius: 6px;
+}}
+.table-wrap::-webkit-scrollbar-thumb {{
+    background: #475569;
+    border-radius: 6px;
+    border: 3px solid #e2e8f0;
+}}
+.table-wrap::-webkit-scrollbar-thumb:hover {{
+    background: #1e40af;
+}}
         table {{ border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }}
         th, td {{ border-right: 1px solid #94a3b8; border-bottom: 1px solid #94a3b8; padding: 3px 6px; font-size: 12px; height: 30px; }}
         thead th {{
