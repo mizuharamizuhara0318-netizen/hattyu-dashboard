@@ -1815,7 +1815,7 @@ with tab1:
     position: relative;
 }}
 .table-wrap::-webkit-scrollbar {{
-    height: 22px;
+    height: 28px;
     width: 18px;
 }}
 .table-wrap::-webkit-scrollbar-track {{
