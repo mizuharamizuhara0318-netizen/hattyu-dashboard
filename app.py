@@ -2047,7 +2047,205 @@ with tab1:
         let currentModalMode = "yayoi";
         let currentKiFilter = "今期(26/7〜)";
         let visibleIndices = [];
+    
+        let currentSalesCust = "";
+        let currentSalesCustKw = "";
 
+        function escHtml(str) {{
+            return String(str ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }}
+
+        function selectSalesCompany(custName) {{
+            currentSalesCust = (currentSalesCust === custName) ? "" : custName;
+            currentSalesCustKw = "";
+            const sel = document.getElementById("modal-sales-cust-sel");
+            const kwEl = document.getElementById("modal-sales-cust-kw");
+            if (sel) sel.value = currentSalesCust;
+            if (kwEl) kwEl.value = "";
+            renderSalesTables();
+        }}
+
+        function onSalesCustSelectChange(val) {{
+            currentSalesCust = val;
+            renderSalesTables();
+        }}
+
+        function onSalesCustKwInput(val) {{
+            currentSalesCustKw = val.trim().toLowerCase();
+            renderSalesTables();
+        }}
+
+        function clearSalesCustFilter() {{
+            currentSalesCust = "";
+            currentSalesCustKw = "";
+            const sel = document.getElementById("modal-sales-cust-sel");
+            const kwEl = document.getElementById("modal-sales-cust-kw");
+            if (sel) sel.value = "";
+            if (kwEl) kwEl.value = "";
+            renderSalesTables();
+        }}
+
+        function renderSalesTables() {{
+            if (currentModalIdx === null) return;
+            const r = tableData[currentModalIdx];
+            const codeNorm = r["品番_正規化"] || r["品番"];
+            const unitCost = Number(r["新原価"] || 0);
+
+            let kiTitle = currentKiFilter;
+            if (currentKiFilter === 'THIS_WEEK') kiTitle = thisWeekLabel;
+            else if (currentKiFilter === 'PREV_WEEK') kiTitle = prevWeekLabel;
+            else if (currentKiFilter === 'ALL') kiTitle = "全期間累計";
+
+            const codeSalesObj = salesCompMap[codeNorm] || {{}};
+            const rawCompList = codeSalesObj[currentKiFilter] || [];
+            const rawDetList = salesDetMap[codeNorm] || [];
+
+            const matchCust = (name) => {{
+                const nm = String(name || "");
+                if (currentSalesCust && nm !== currentSalesCust) return false;
+                if (currentSalesCustKw && !nm.toLowerCase().includes(currentSalesCustKw)) return false;
+                return true;
+            }};
+
+            const compList = rawCompList.filter(c => matchCust(c["得意先名"]));
+            const detList = rawDetList.filter(d => matchCust(d["得意先名"]));
+
+            let sHtml = "";
+
+            if (compList.length > 0) {{
+                let sumQty = 0, sumSales = 0, sumCost = 0, sumProfit = 0, sumCnt = 0;
+
+                sHtml += `<table class="sub-table"><thead><tr>
+                    <th style="width:42px;">順位</th>
+                    <th>購入先（得意先名）<span style="font-size:11px; font-weight:normal; color:#0284c7;"> ※クリックで絞込</span></th>
+                    <th style="width:90px;">購入数量</th>
+                    <th style="width:68px;">構成比</th>
+                    <th style="width:110px; background:#fef3c7; color:#b45309;">販売価格<br>(弥生単価)</th>
+                    <th style="width:115px; background:#e0f2fe; color:#0369a1;">原価<br>(1個 / 原価計)</th>
+                    <th style="width:110px;">売上金額<br>(弥生売上)</th>
+                    <th style="width:125px; background:#dcfce7; color:#047857;">利益額<br>(合計 / 1個利益)</th>
+                    <th style="width:80px; background:#dcfce7; color:#047857;">利益率</th>
+                    <th style="width:68px;">伝票数</th>
+                    <th style="width:100px;">最終売上日</th>
+                </tr></thead><tbody>`;
+
+                compList.forEach((c, cIdx) => {{
+                    const cQty = Number(c["数量"] || 0);
+                    const cAmt = Math.round(Number(c["金額"] || 0));
+                    const effUnitP = (cQty > 0 && cAmt > 0) ? Math.round(cAmt / cQty) : 0;
+                    const cCostTotal = Math.round(cQty * unitCost);
+                    const unitProf = effUnitP - unitCost;
+                    const cProf = cAmt - cCostTotal;
+                    const cMargin = (cAmt > 0) ? ((cProf / cAmt) * 100).toFixed(1) + "%" : "0.0%";
+                    const profColor = (cProf >= 0) ? "#047857" : "#be123c";
+                    const profBg = (cProf >= 0) ? "#ecfdf5" : "#fff1f2";
+                    const isSelected = (currentSalesCust === c["得意先名"]);
+
+                    sumQty += cQty;
+                    sumSales += cAmt;
+                    sumCost += cCostTotal;
+                    sumProfit += cProf;
+                    sumCnt += Number(c["伝票回数"] || 0);
+
+                    sHtml += `<tr style="${{isSelected ? 'background:#fef9c3;' : ''}}">
+                        <td style="text-align:center; font-weight:bold;">${{cIdx + 1}}</td>
+                        <td style="font-weight:bold; color:#0284c7; cursor:pointer; text-decoration:underline;" onclick="selectSalesCompany('${{escHtml(c["得意先名"])}}')">${{escHtml(c["得意先名"])}}</td>
+                        <td style="text-align:right; font-weight:bold; color:#ea580c; background:#fff7ed; font-size:15px;">${{fmtNum(cQty)}} 個</td>
+                        <td style="text-align:right; font-weight:bold;">${{c["構成比"]}}</td>
+                        <td style="text-align:right; font-weight:bold; color:#b45309; background:#fffbeb; font-size:15px;">¥${{fmtNum(effUnitP)}}</td>
+                        <td style="text-align:right; background:#f0f9ff; color:#0369a1; font-weight:bold;">
+                            ¥${{fmtNum(unitCost)}}<br><span style="font-size:11px; color:#64748b; font-weight:normal;">(計 ¥${{fmtNum(cCostTotal)}})</span>
+                        </td>
+                        <td style="text-align:right; font-weight:bold; font-size:15px;">¥${{fmtNum(cAmt)}}</td>
+                        <td style="text-align:right; font-weight:bold; color:${{profColor}}; background:${{profBg}}; font-size:15px;">
+                            ¥${{fmtNum(cProf)}}<br><span style="font-size:11px; font-weight:normal;">(1個 ${{unitProf>=0?'+':''}}¥${{fmtNum(unitProf)}})</span>
+                        </td>
+                        <td style="text-align:right; font-weight:bold; color:${{profColor}}; background:${{profBg}}; font-size:15px;">${{cMargin}}</td>
+                        <td style="text-align:center;">${{fmtNum(c["伝票回数"])}} 回</td>
+                        <td style="text-align:center;">${{c["最終売上日"]}}</td>
+                    </tr>`;
+                }});
+
+                const totMargin = (sumSales > 0) ? ((sumProfit / sumSales) * 100).toFixed(1) + "%" : "0.0%";
+                const totColor = (sumProfit >= 0) ? "#047857" : "#be123c";
+                sHtml += `<tr style="background:#f1f5f9; border-top:2px solid #475569; font-weight:bold;">
+                    <td colspan="2" style="text-align:center; color:#0f172a;">合計（${{compList.length}} 社）</td>
+                    <td style="text-align:right; color:#ea580c; font-size:15px;">${{fmtNum(sumQty)}} 個</td>
+                    <td style="text-align:right;">—</td>
+                    <td style="text-align:center;">—</td>
+                    <td style="text-align:right; color:#0369a1;">計 ¥${{fmtNum(sumCost)}}</td>
+                    <td style="text-align:right; font-size:15px;">¥${{fmtNum(sumSales)}}</td>
+                    <td style="text-align:right; color:${{totColor}}; font-size:15.5px; background:#bbf7d0;">¥${{fmtNum(sumProfit)}}</td>
+                    <td style="text-align:right; color:${{totColor}}; font-size:15.5px; background:#bbf7d0;">${{totMargin}}</td>
+                    <td style="text-align:center;">${{fmtNum(sumCnt)}} 回</td>
+                    <td style="text-align:center;">—</td>
+                </tr>`;
+                sHtml += `</tbody></table>`;
+            }} else {{
+                sHtml += `<div class="diag-box" style="background:#f8fafc; border:1px solid #cbd5e1; color:#334155;">
+                    <b>📊 期間（${{kiTitle}}）の該当するyayoi_CSV売上明細は 0 件です。</b><br>
+                    上の「期間切替」または「会社絞り込み」を変更してご確認ください。
+                </div>`;
+            }}
+
+            if (detList.length > 0) {{
+                const detSumQty = detList.reduce((acc, d) => acc + Number(d["数量"] || 0), 0);
+                const detSumAmt = detList.reduce((acc, d) => acc + Math.round(Number(d["金額"] || 0)), 0);
+                const detSumProf = detList.reduce((acc, d) => acc + Math.round(Number(d["金額"] || 0) - (Number(d["数量"] || 0) * unitCost)), 0);
+
+                sHtml += `<div class="sec-title" style="margin-top:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <span>📄 弥生 売上伝票明細（表示: ${{detList.length}}件）</span>
+                    <span style="font-size:13.5px; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; padding:3px 12px; border-radius:6px;">
+                        絞込合計：注文数 <b>${{fmtNum(detSumQty)}} 個</b> ／ 売上 <b>¥${{fmtNum(detSumAmt)}}</b> ／ 利益 <b>¥${{fmtNum(detSumProf)}}</b>
+                    </span>
+                </div>`;
+                sHtml += `<table class="sub-table"><thead><tr>
+                    <th style="width:90px;">期間区分</th>
+                    <th style="width:105px;">売上日</th>
+                    <th>得意先名</th>
+                    <th style="width:85px;">数量</th>
+                    <th style="width:95px; background:#fef3c7; color:#b45309;">販売単価(弥生)</th>
+                    <th style="width:95px; background:#e0f2fe; color:#0369a1;">原価(1個)</th>
+                    <th style="width:110px;">売上金額(弥生)</th>
+                    <th style="width:110px; background:#dcfce7; color:#047857;">利益額</th>
+                    <th style="width:80px; background:#dcfce7; color:#047857;">利益率</th>
+                    <th style="width:80px;">担当者</th>
+                </tr></thead><tbody>`;
+                detList.forEach(d => {{
+                    const dQty = Number(d["数量"] || 0);
+                    const dAmt = Math.round(Number(d["金額"] || 0));
+                    const dUnitP = (dQty > 0 && dAmt > 0) ? Math.round(dAmt / dQty) : 0;
+                    const dProf = Math.round(dAmt - (dQty * unitCost));
+                    const dMar = dAmt > 0 ? ((dProf / dAmt) * 100).toFixed(1) + "%" : "0.0%";
+                    const dColor = (dProf >= 0) ? "#047857" : "#be123c";
+                    sHtml += `<tr>
+                        <td style="text-align:center; font-weight:bold;">${{d["期"]}}</td>
+                        <td style="text-align:center; font-weight:bold;">${{d["日付"]}}</td>
+                        <td style="font-weight:bold; color:#0284c7; cursor:pointer; text-decoration:underline;" onclick="selectSalesCompany('${{escHtml(d["得意先名"])}}')">${{escHtml(d["得意先名"])}}</td>
+                        <td style="text-align:right; font-weight:bold; color:#0284c7;">${{fmtNum(dQty)}}</td>
+                        <td style="text-align:right; font-weight:bold; color:#b45309; background:#fffbeb;">¥${{fmtNum(dUnitP)}}</td>
+                        <td style="text-align:right; color:#0369a1;">¥${{fmtNum(unitCost)}}</td>
+                        <td style="text-align:right; font-weight:bold;">¥${{fmtNum(dAmt)}}</td>
+                        <td style="text-align:right; font-weight:bold; color:${{dColor}}; background:#ecfdf5;">¥${{fmtNum(dProf)}}</td>
+                        <td style="text-align:right; font-weight:bold; color:${{dColor}};">${{dMar}}</td>
+                        <td style="text-align:center;">${{d["担当者"]}}</td>
+                    </tr>`;
+                }});
+                sHtml += `</tbody></table>`;
+            }} else if (rawDetList.length > 0) {{
+                sHtml += `<div class="diag-box" style="margin-top:14px; background:#f8fafc; border:1px solid #cbd5e1; color:#334155;">
+                    指定された会社に一致する売上伝票明細はありません。
+                </div>`;
+            }}
+
+            const area = document.getElementById("modal-sales-tables");
+            if (area) area.innerHTML = sHtml;
+        }}
         const centerSel = document.getElementById("js-filter-center");
         centerOptions.forEach(c => {{
             const opt = document.createElement("option");
@@ -2287,14 +2485,46 @@ with tab1:
             document.getElementById("modal-input-odate").value = r["発注日"] || "";
 
             // モードA：売上実績・購入先内訳モード（100% 弥生CSVの実売価格・原価・利益額・利益率を表示）
+            // モードA：売上実績・購入先内訳モード（会社別絞り込み対応）
             if (mode === 'sales') {{
                 let kiTitle = currentKiFilter;
                 if (currentKiFilter === 'THIS_WEEK') kiTitle = thisWeekLabel;
                 else if (currentKiFilter === 'PREV_WEEK') kiTitle = prevWeekLabel;
                 else if (currentKiFilter === 'ALL') kiTitle = "全期間累計";
 
+                const codeSalesObj = salesCompMap[codeNorm] || {{}};
+                const allPeriodComps = codeSalesObj["ALL"] || [];
+                const curPeriodComps = codeSalesObj[currentKiFilter] || [];
+                const rawDetList = salesDetMap[codeNorm] || [];
+
+                // プルダウン用の会社一覧を作成（選択中の期間・全期間・明細から重複排除して取得）
+                const custQtyMap = {{}};
+                curPeriodComps.forEach(c => {{
+                    custQtyMap[c["得意先名"]] = Number(c["数量"] || 0);
+                }});
+                allPeriodComps.forEach(c => {{
+                    if (!(c["得意先名"] in custQtyMap)) custQtyMap[c["得意先名"]] = 0;
+                }});
+                rawDetList.forEach(d => {{
+                    if (!(d["得意先名"] in custQtyMap)) custQtyMap[d["得意先名"]] = 0;
+                }});
+                const custNames = Object.keys(custQtyMap).sort((a, b) => custQtyMap[b] - custQtyMap[a]);
+
+                // 別の商品を開いたときに存在しない会社が残っていたらリセット
+                if (currentSalesCust && !custNames.includes(currentSalesCust)) {{
+                    currentSalesCust = "";
+                }}
+
+                let custOptsHtml = `<option value="">すべての会社を表示（${{custNames.length}} 社）</option>`;
+                custNames.forEach(cn => {{
+                    const q = custQtyMap[cn];
+                    const lbl = q > 0 ? `${{cn}} （${{fmtNum(q)}}個）` : cn;
+                    const selAttr = (currentSalesCust === cn) ? "selected" : "";
+                    custOptsHtml += `<option value="${{escHtml(cn)}}" ${{selAttr}}>${{escHtml(lbl)}}</option>`;
+                }});
+
                 let kiBtnsHtml = `
-                    <div style="display:flex; gap:8px; margin-bottom:12px; align-items:center; flex-wrap:wrap;">
+                    <div style="display:flex; gap:8px; margin-bottom:10px; align-items:center; flex-wrap:wrap;">
                         <span style="font-size:13px; font-weight:bold; color:#334155;">期間切替:</span>
                         <button class="stamp-btn" style="${{currentKiFilter==='THIS_WEEK'?'background:#b45309;color:#fff;':''}}" onclick="openModal(${{idx}}, 'sales', 'THIS_WEEK')">⚡ ${{thisWeekLabel}} (${{fmtNum(r['今週売数'])}}個)</button>
                         <button class="stamp-btn" style="${{currentKiFilter==='PREV_WEEK'?'background:#b45309;color:#fff;':''}}" onclick="openModal(${{idx}}, 'sales', 'PREV_WEEK')">📅 ${{prevWeekLabel}} (${{fmtNum(r['先週売数'])}}個)</button>
@@ -2305,127 +2535,19 @@ with tab1:
                         <button class="stamp-btn" style="${{currentKiFilter==='74期'?'background:#1e40af;color:#fff;':''}}" onclick="openModal(${{idx}}, 'sales', '74期')">74期 (${{fmtNum(r['74期'])}}個)</button>
                         <button class="stamp-btn" style="${{currentKiFilter==='ALL'?'background:#047857;color:#fff;':''}}" onclick="openModal(${{idx}}, 'sales', 'ALL')">💰 全期間累計</button>
                     </div>
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#eff6ff; border:1px solid #93c5fd; padding:8px 12px; border-radius:6px; margin-bottom:12px;">
+                        <span style="font-size:13px; font-weight:bold; color:#1e3a8a;">🏢 会社で絞込:</span>
+                        <select id="modal-sales-cust-sel" class="filter-select" style="min-width:260px; height:32px;" onchange="onSalesCustSelectChange(this.value)">
+                            ${{custOptsHtml}}
+                        </select>
+                        <input type="text" id="modal-sales-cust-kw" class="filter-input" style="width:220px; height:32px;" placeholder="会社名の一部で検索（例: ヤザワ）" value="${{escHtml(currentSalesCustKw)}}" oninput="onSalesCustKwInput(this.value)">
+                        <button class="stamp-btn" style="background:#fff; color:#dc2626; border-color:#fca5a5;" onclick="clearSalesCustFilter()">✕ 絞込解除</button>
+                    </div>
+                    <div id="modal-sales-tables"></div>
                 `;
                 document.getElementById("modal-sub-title").innerHTML = `🔥 【${{code}}】どこで売れたか（弥生売上データ：販売価格・原価・利益額・利益率：${{kiTitle}}）`;
-
-                const codeSalesObj = salesCompMap[codeNorm] || {{}};
-                const compList = codeSalesObj[currentKiFilter] || [];
-                const detList = salesDetMap[codeNorm] || [];
-
-                let sHtml = kiBtnsHtml;
-                if (compList.length > 0) {{
-                    let sumQty = 0, sumSales = 0, sumCost = 0, sumProfit = 0, sumCnt = 0;
-
-                    sHtml += `<table class="sub-table"><thead><tr>
-                        <th style="width:42px;">順位</th>
-                        <th>購入先（得意先名）</th>
-                        <th style="width:90px;">購入数量</th>
-                        <th style="width:68px;">構成比</th>
-                        <th style="width:110px; background:#fef3c7; color:#b45309;">販売価格<br>(弥生単価)</th>
-                        <th style="width:115px; background:#e0f2fe; color:#0369a1;">原価<br>(1個 / 原価計)</th>
-                        <th style="width:110px;">売上金額<br>(弥生売上)</th>
-                        <th style="width:125px; background:#dcfce7; color:#047857;">利益額<br>(合計 / 1個利益)</th>
-                        <th style="width:80px; background:#dcfce7; color:#047857;">利益率</th>
-                        <th style="width:68px;">伝票数</th>
-                        <th style="width:100px;">最終売上日</th>
-                    </tr></thead><tbody>`;
-
-                    compList.forEach((c, cIdx) => {{
-                        const cQty = Number(c["数量"] || 0);
-                        const cAmt = Math.round(Number(c["金額"] || 0));
-                        const effUnitP = (cQty > 0 && cAmt > 0) ? Math.round(cAmt / cQty) : 0;
-
-                        const cCostTotal = Math.round(cQty * unitCost);
-                        const unitProf = effUnitP - unitCost;
-                        const cProf = cAmt - cCostTotal;
-                        const cMargin = (cAmt > 0) ? ((cProf / cAmt) * 100).toFixed(1) + "%" : "0.0%";
-                        const profColor = (cProf >= 0) ? "#047857" : "#be123c";
-                        const profBg = (cProf >= 0) ? "#ecfdf5" : "#fff1f2";
-
-                        sumQty += cQty;
-                        sumSales += cAmt;
-                        sumCost += cCostTotal;
-                        sumProfit += cProf;
-                        sumCnt += Number(c["伝票回数"] || 0);
-
-                        sHtml += `<tr>
-                            <td style="text-align:center; font-weight:bold;">${{cIdx + 1}}</td>
-                            <td style="font-weight:bold; color:#1e293b;">${{c["得意先名"]}}</td>
-                            <td style="text-align:right; font-weight:bold; color:#ea580c; background:#fff7ed; font-size:15px;">${{fmtNum(cQty)}} 個</td>
-                            <td style="text-align:right; font-weight:bold;">${{c["構成比"]}}</td>
-                            <td style="text-align:right; font-weight:bold; color:#b45309; background:#fffbeb; font-size:15px;">¥${{fmtNum(effUnitP)}}</td>
-                            <td style="text-align:right; background:#f0f9ff; color:#0369a1; font-weight:bold;">
-                                ¥${{fmtNum(unitCost)}}<br><span style="font-size:11px; color:#64748b; font-weight:normal;">(計 ¥${{fmtNum(cCostTotal)}})</span>
-                            </td>
-                            <td style="text-align:right; font-weight:bold; font-size:15px;">¥${{fmtNum(cAmt)}}</td>
-                            <td style="text-align:right; font-weight:bold; color:${{profColor}}; background:${{profBg}}; font-size:15px;">
-                                ¥${{fmtNum(cProf)}}<br><span style="font-size:11px; font-weight:normal;">(1個 ${{unitProf>=0?'+':''}}¥${{fmtNum(unitProf)}})</span>
-                            </td>
-                            <td style="text-align:right; font-weight:bold; color:${{profColor}}; background:${{profBg}}; font-size:15px;">${{cMargin}}</td>
-                            <td style="text-align:center;">${{fmtNum(c["伝票回数"])}} 回</td>
-                            <td style="text-align:center;">${{c["最終売上日"]}}</td>
-                        </tr>`;
-                    }});
-
-                    const totMargin = (sumSales > 0) ? ((sumProfit / sumSales) * 100).toFixed(1) + "%" : "0.0%";
-                    const totColor = (sumProfit >= 0) ? "#047857" : "#be123c";
-                    sHtml += `<tr style="background:#f1f5f9; border-top:2px solid #475569; font-weight:bold;">
-                        <td colspan="2" style="text-align:center; color:#0f172a;">合計（${{compList.length}} 社）</td>
-                        <td style="text-align:right; color:#ea580c; font-size:15px;">${{fmtNum(sumQty)}} 個</td>
-                        <td style="text-align:right;">100%</td>
-                        <td style="text-align:center;">—</td>
-                        <td style="text-align:right; color:#0369a1;">計 ¥${{fmtNum(sumCost)}}</td>
-                        <td style="text-align:right; font-size:15px;">¥${{fmtNum(sumSales)}}</td>
-                        <td style="text-align:right; color:${{totColor}}; font-size:15.5px; background:#bbf7d0;">¥${{fmtNum(sumProfit)}}</td>
-                        <td style="text-align:right; color:${{totColor}}; font-size:15.5px; background:#bbf7d0;">${{totMargin}}</td>
-                        <td style="text-align:center;">${{fmtNum(sumCnt)}} 回</td>
-                        <td style="text-align:center;">—</td>
-                    </tr>`;
-                    sHtml += `</tbody></table>`;
-                }} else {{
-                    sHtml += `<div class="diag-box" style="background:#f8fafc; border:1px solid #cbd5e1; color:#334155;">
-                        <b>📊 期間（${{kiTitle}}）のyayoi_CSV売上明細は 0 件です。</b><br>
-                        上の「期間切替」ボタンで他の期間に切り替えてご確認ください。
-                    </div>`;
-                }}
-
-                if (detList.length > 0) {{
-                    sHtml += `<div class="sec-title" style="margin-top:18px;">📄 弥生 売上伝票明細（最新80件）</div>`;
-                    sHtml += `<table class="sub-table"><thead><tr>
-                        <th style="width:90px;">期間区分</th>
-                        <th style="width:105px;">売上日</th>
-                        <th>得意先名</th>
-                        <th style="width:85px;">数量</th>
-                        <th style="width:95px; background:#fef3c7; color:#b45309;">販売単価(弥生)</th>
-                        <th style="width:95px; background:#e0f2fe; color:#0369a1;">原価(1個)</th>
-                        <th style="width:110px;">売上金額(弥生)</th>
-                        <th style="width:110px; background:#dcfce7; color:#047857;">利益額</th>
-                        <th style="width:80px; background:#dcfce7; color:#047857;">利益率</th>
-                        <th style="width:80px;">担当者</th>
-                    </tr></thead><tbody>`;
-                    detList.forEach(d => {{
-                        const dQty = Number(d["数量"] || 0);
-                        const dAmt = Math.round(Number(d["金額"] || 0));
-                        const dUnitP = (dQty > 0 && dAmt > 0) ? Math.round(dAmt / dQty) : 0;
-                        const dProf = Math.round(dAmt - (dQty * unitCost));
-                        const dMar = dAmt > 0 ? ((dProf / dAmt) * 100).toFixed(1) + "%" : "0.0%";
-                        const dColor = (dProf >= 0) ? "#047857" : "#be123c";
-                        sHtml += `<tr>
-                            <td style="text-align:center; font-weight:bold;">${{d["期"]}}</td>
-                            <td style="text-align:center; font-weight:bold;">${{d["日付"]}}</td>
-                            <td style="font-weight:bold;">${{d["得意先名"]}}</td>
-                            <td style="text-align:right; font-weight:bold; color:#0284c7;">${{fmtNum(dQty)}}</td>
-                            <td style="text-align:right; font-weight:bold; color:#b45309; background:#fffbeb;">¥${{fmtNum(dUnitP)}}</td>
-                            <td style="text-align:right; color:#0369a1;">¥${{fmtNum(unitCost)}}</td>
-                            <td style="text-align:right; font-weight:bold;">¥${{fmtNum(dAmt)}}</td>
-                            <td style="text-align:right; font-weight:bold; color:${{dColor}}; background:#ecfdf5;">¥${{fmtNum(dProf)}}</td>
-                            <td style="text-align:right; font-weight:bold; color:${{dColor}};">${{dMar}}</td>
-                            <td style="text-align:center;">${{d["担当者"]}}</td>
-                        </tr>`;
-                    }});
-                    sHtml += `</tbody></table>`;
-                }}
-                document.getElementById("modal-yayoi-area").innerHTML = sHtml;
+                document.getElementById("modal-yayoi-area").innerHTML = kiBtnsHtml;
+                renderSalesTables();
             }}
             // モードB：確保数のズレ診断モード
             else if (mode === 'zure') {{
