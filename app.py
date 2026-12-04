@@ -972,7 +972,80 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
             }
             for _, r in grp_sorted.head(80).iterrows()
         ]
+# ★ 過去期集約ファイル（yayoi_past_summary_74_77.csv）を1ファイルだけ高速読み込みして合算
+    past_df = pd.DataFrame()
+    local_past = find_local_file(["yayoi_past_summary_74_77"], ".csv")
+    if local_past:
+        try:
+            past_df = pd.read_csv(local_past, encoding="utf-8-sig")
+        except Exception:
+            pass
+    elif creds_info is not None:
+        try:
+            from google.oauth2 import service_account
+            from googleapiclient.discovery import build
+            p_creds = service_account.Credentials.from_service_account_info(
+                creds_info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
+            )
+            p_srv = build("drive", "v3", credentials=p_creds, cache_discovery=False)
+            p_res = p_srv.files().list(
+                q="trashed = false and name contains 'yayoi_past_summary_74_77' and name contains '.csv'",
+                pageSize=5,
+                fields="files(id, name)",
+                orderBy="modifiedTime desc",
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True
+            ).execute()
+            p_files = p_res.get("files", [])
+            if p_files:
+                raw_past = p_srv.files().get_media(fileId=p_files[0]["id"], supportsAllDrives=True).execute()
+                if raw_past:
+                    past_df = pd.read_csv(io.BytesIO(raw_past), encoding="utf-8-sig")
+        except Exception:
+            pass
 
+    if not past_df.empty and {"code_norm", "ki", "cust", "qty", "amount", "cnt", "last_date"}.issubset(past_df.columns):
+        past_df = past_df[past_df["code_norm"].isin(target_set)].copy()
+        for c_norm, grp_c in past_df.groupby("code_norm", sort=False):
+            if c_norm not in comp_map:
+                comp_map[c_norm] = {}
+            for ki_lbl, grp_k in grp_c.groupby("ki", sort=False):
+                grp_k_s = grp_k.sort_values("qty", ascending=False)
+                tot_k = grp_k_s["qty"].sum()
+                comp_map[c_norm][ki_lbl] = [
+                    {
+                        "得意先名": str(rk["cust"]),
+                        "数量": int(round(rk["qty"])),
+                        "構成比": f"{round(rk['qty'] / tot_k * 100, 1) if tot_k > 0 else 0}%",
+                        "金額": int(round(rk["amount"])),
+                        "伝票回数": int(rk["cnt"]),
+                        "最終売上日": str(rk["last_date"] or "—")
+                    }
+                    for _, rk in grp_k_s.iterrows()
+                ]
+
+            # 全期間累計（ALL）を「今期＋74〜77期」で再合算
+            merged_all = {}
+            for src_list in [comp_map[c_norm].get("ALL", [])] + [comp_map[c_norm].get(k, []) for k in ["77期", "76期", "75期", "74期"]]:
+                for item in src_list:
+                    cnm = item["得意先名"]
+                    if cnm not in merged_all:
+                        merged_all[cnm] = {
+                            "得意先名": cnm, "数量": 0, "金額": 0, "伝票回数": 0, "最終売上日": ""
+                        }
+                    merged_all[cnm]["数量"] += int(item["数量"])
+                    merged_all[cnm]["金額"] += int(item["金額"])
+                    merged_all[cnm]["伝票回数"] += int(item["伝票回数"])
+                    if str(item["最終売上日"]) > merged_all[cnm]["最終売上日"] and str(item["最終売上日"]) != "—":
+                        merged_all[cnm]["最終売上日"] = str(item["最終売上日"])
+            all_sorted = sorted(merged_all.values(), key=lambda x: x["数量"], reverse=True)
+            tot_all = sum(x["数量"] for x in all_sorted)
+            for x in all_sorted:
+                x["構成比"] = f"{round(x['数量'] / tot_all * 100, 1) if tot_all > 0 else 0}%"
+                if not x["最終売上日"]:
+                    x["最終売上日"] = "—"
+            comp_map[c_norm]["ALL"] = all_sorted
+            
     stats_pack = {
         "this_w_qty": this_w_qty_map,
         "prev_w_qty": prev_w_qty_map,
