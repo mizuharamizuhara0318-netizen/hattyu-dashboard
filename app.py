@@ -2060,6 +2060,38 @@ with tab1:
                 .replace(/'/g, "&#39;");
         }}
 
+        function matchDetPeriod(detRow, kiFilter, maxDateMs) {{
+            if (kiFilter === "ALL") return true;
+            if (kiFilter === "THIS_WEEK" || kiFilter === "PREV_WEEK") {{
+                const lbl = (kiFilter === "THIS_WEEK") ? thisWeekLabel : prevWeekLabel;
+                const m = lbl.match(/\((\\d+)\/(\\d+)〜(\\d+)\/(\\d+)\)/);
+                const dStr = String(detRow["日付"] || "");
+                if (!m || !dStr || dStr === "—") return false;
+                const dm = dStr.match(/^(\\d+)-(\\d+)-(\\d+)/);
+                if (!dm) return false;
+                const rowMs = Date.parse(`${{dm[1]}}-${{dm[2].padStart(2, "0")}}-${{dm[3].padStart(2, "0")}}T00:00:00`);
+                if (!isNaN(maxDateMs) && !isNaN(rowMs) && (maxDateMs - rowMs) > 20 * 86400000) return false;
+                const sMD = m[1].padStart(2, "0") + m[2].padStart(2, "0");
+                const eMD = m[3].padStart(2, "0") + m[4].padStart(2, "0");
+                const rMD = dm[2].padStart(2, "0") + dm[3].padStart(2, "0");
+                return (sMD <= eMD) ? (rMD >= sMD && rMD <= eMD) : (rMD >= sMD || rMD <= eMD);
+            }}
+            return String(detRow["期"] || "") === kiFilter;
+        }}
+
+        function getMaxDetDateMs(detList) {{
+            let maxMs = NaN;
+            (detList || []).forEach(d => {{
+                const dStr = String(d["日付"] || "");
+                const dm = dStr.match(/^(\\d+)-(\\d+)-(\\d+)/);
+                if (dm) {{
+                    const ms = Date.parse(`${{dm[1]}}-${{dm[2].padStart(2, "0")}}-${{dm[3].padStart(2, "0")}}T00:00:00`);
+                    if (!isNaN(ms) && (isNaN(maxMs) || ms > maxMs)) maxMs = ms;
+                }}
+            }});
+            return maxMs;
+        }}
+
         function selectSalesCompany(custName) {{
             currentSalesCust = (currentSalesCust === custName) ? "" : custName;
             currentSalesCustKw = "";
@@ -2103,7 +2135,11 @@ with tab1:
 
             const codeSalesObj = salesCompMap[codeNorm] || {{}};
             const rawCompList = codeSalesObj[currentKiFilter] || [];
-            const rawDetList = salesDetMap[codeNorm] || [];
+            const allDetList = salesDetMap[codeNorm] || [];
+            const maxDetMs = getMaxDetDateMs(allDetList);
+
+            // 選択中の期間に一致する伝票明細だけを抽出
+            const periodDetList = allDetList.filter(d => matchDetPeriod(d, currentKiFilter, maxDetMs));
 
             const matchCust = (name) => {{
                 const nm = String(name || "");
@@ -2113,7 +2149,7 @@ with tab1:
             }};
 
             const compList = rawCompList.filter(c => matchCust(c["得意先名"]));
-            const detList = rawDetList.filter(d => matchCust(d["得意先名"]));
+            const detList = periodDetList.filter(d => matchCust(d["得意先名"]));
 
             let sHtml = "";
 
@@ -2187,9 +2223,12 @@ with tab1:
                 </tr>`;
                 sHtml += `</tbody></table>`;
             }} else {{
+                const isPastKi = ["77期", "76期", "75期", "74期"].includes(currentKiFilter);
+                const pastNote = isPastKi
+                    ? "<br><span style='font-size:12.5px; color:#64748b;'>※高速化のため、現在は今期(26/7〜)のyayoi_CSVのみ読み込んでいます（77期以前の総数はExcel固定値）。</span>"
+                    : "";
                 sHtml += `<div class="diag-box" style="background:#f8fafc; border:1px solid #cbd5e1; color:#334155;">
-                    <b>📊 期間（${{kiTitle}}）の該当するyayoi_CSV売上明細は 0 件です。</b><br>
-                    上の「期間切替」または「会社絞り込み」を変更してご確認ください。
+                    <b>📊 期間（${{kiTitle}}）の該当するyayoi_CSV売上明細は 0 件です。</b>${{pastNote}}
                 </div>`;
             }}
 
@@ -2199,7 +2238,7 @@ with tab1:
                 const detSumProf = detList.reduce((acc, d) => acc + Math.round(Number(d["金額"] || 0) - (Number(d["数量"] || 0) * unitCost)), 0);
 
                 sHtml += `<div class="sec-title" style="margin-top:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                    <span>📄 弥生 売上伝票明細（表示: ${{detList.length}}件）</span>
+                    <span>📄 弥生 売上伝票明細（${{kiTitle}} ／ 表示: ${{detList.length}}件）</span>
                     <span style="font-size:13.5px; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; padding:3px 12px; border-radius:6px;">
                         絞込合計：注文数 <b>${{fmtNum(detSumQty)}} 個</b> ／ 売上 <b>¥${{fmtNum(detSumAmt)}}</b> ／ 利益 <b>¥${{fmtNum(detSumProf)}}</b>
                     </span>
@@ -2237,7 +2276,7 @@ with tab1:
                     </tr>`;
                 }});
                 sHtml += `</tbody></table>`;
-            }} else if (rawDetList.length > 0) {{
+            }} else if (periodDetList.length > 0) {{
                 sHtml += `<div class="diag-box" style="margin-top:14px; background:#f8fafc; border:1px solid #cbd5e1; color:#334155;">
                     指定された会社に一致する売上伝票明細はありません。
                 </div>`;
@@ -2246,6 +2285,7 @@ with tab1:
             const area = document.getElementById("modal-sales-tables");
             if (area) area.innerHTML = sHtml;
         }}
+
         const centerSel = document.getElementById("js-filter-center");
         centerOptions.forEach(c => {{
             const opt = document.createElement("option");
@@ -2484,8 +2524,7 @@ with tab1:
             document.getElementById("modal-input-dec").value = r["決定事項"] || "";
             document.getElementById("modal-input-odate").value = r["発注日"] || "";
 
-            // モードA：売上実績・購入先内訳モード（100% 弥生CSVの実売価格・原価・利益額・利益率を表示）
-            // モードA：売上実績・購入先内訳モード（会社別絞り込み対応）
+            // モードA：売上実績・購入先内訳モード（期間完全連動＆全社数量表示）
             if (mode === 'sales') {{
                 let kiTitle = currentKiFilter;
                 if (currentKiFilter === 'THIS_WEEK') kiTitle = thisWeekLabel;
@@ -2493,32 +2532,27 @@ with tab1:
                 else if (currentKiFilter === 'ALL') kiTitle = "全期間累計";
 
                 const codeSalesObj = salesCompMap[codeNorm] || {{}};
-                const allPeriodComps = codeSalesObj["ALL"] || [];
                 const curPeriodComps = codeSalesObj[currentKiFilter] || [];
-                const rawDetList = salesDetMap[codeNorm] || [];
 
-                // プルダウン用の会社一覧を作成（選択中の期間・全期間・明細から重複排除して取得）
+                // 選択中の期間の会社一覧と数量だけを集計（他期間の会社を混ぜない）
                 const custQtyMap = {{}};
+                let totalPeriodQty = 0;
                 curPeriodComps.forEach(c => {{
-                    custQtyMap[c["得意先名"]] = Number(c["数量"] || 0);
-                }});
-                allPeriodComps.forEach(c => {{
-                    if (!(c["得意先名"] in custQtyMap)) custQtyMap[c["得意先名"]] = 0;
-                }});
-                rawDetList.forEach(d => {{
-                    if (!(d["得意先名"] in custQtyMap)) custQtyMap[d["得意先名"]] = 0;
+                    const q = Number(c["数量"] || 0);
+                    custQtyMap[c["得意先名"]] = q;
+                    totalPeriodQty += q;
                 }});
                 const custNames = Object.keys(custQtyMap).sort((a, b) => custQtyMap[b] - custQtyMap[a]);
 
-                // 別の商品を開いたときに存在しない会社が残っていたらリセット
+                // 期間や商品を切り替えたときに該当しない会社が残っていたらリセット
                 if (currentSalesCust && !custNames.includes(currentSalesCust)) {{
                     currentSalesCust = "";
                 }}
 
-                let custOptsHtml = `<option value="">すべての会社を表示（${{custNames.length}} 社）</option>`;
+                let custOptsHtml = `<option value="">すべての会社を表示（${{custNames.length}} 社 / 計 ${{fmtNum(totalPeriodQty)}}個）</option>`;
                 custNames.forEach(cn => {{
-                    const q = custQtyMap[cn];
-                    const lbl = q > 0 ? `${{cn}} （${{fmtNum(q)}}個）` : cn;
+                    const q = custQtyMap[cn] || 0;
+                    const lbl = `${{cn}} （${{fmtNum(q)}}個）`;
                     const selAttr = (currentSalesCust === cn) ? "selected" : "";
                     custOptsHtml += `<option value="${{escHtml(cn)}}" ${{selAttr}}>${{escHtml(lbl)}}</option>`;
                 }});
@@ -2537,7 +2571,7 @@ with tab1:
                     </div>
                     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#eff6ff; border:1px solid #93c5fd; padding:8px 12px; border-radius:6px; margin-bottom:12px;">
                         <span style="font-size:13px; font-weight:bold; color:#1e3a8a;">🏢 会社で絞込:</span>
-                        <select id="modal-sales-cust-sel" class="filter-select" style="min-width:260px; height:32px;" onchange="onSalesCustSelectChange(this.value)">
+                        <select id="modal-sales-cust-sel" class="filter-select" style="min-width:280px; height:32px;" onchange="onSalesCustSelectChange(this.value)">
                             ${{custOptsHtml}}
                         </select>
                         <input type="text" id="modal-sales-cust-kw" class="filter-input" style="width:220px; height:32px;" placeholder="会社名の一部で検索（例: ヤザワ）" value="${{escHtml(currentSalesCustKw)}}" oninput="onSalesCustKwInput(this.value)">
@@ -2549,6 +2583,7 @@ with tab1:
                 document.getElementById("modal-yayoi-area").innerHTML = kiBtnsHtml;
                 renderSalesTables();
             }}
+            
             // モードB：確保数のズレ診断モード
             else if (mode === 'zure') {{
                 document.getElementById("modal-sub-title").innerHTML = `⚖️ 【${{code}}】確保数のズレ原因診断 ＆ 全ズレ商品リスト`;
