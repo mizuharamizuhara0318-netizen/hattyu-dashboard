@@ -1046,7 +1046,7 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
                     x["最終売上日"] = "—"
             comp_map[c_norm]["ALL"] = all_sorted
             
-    grp_sorted = grp_code.sort_values("date_fmt", ascending=False)
+        grp_sorted = grp_code.sort_values("date_fmt", ascending=False)
         det_map[c_norm] = [
             {
                 "期": r["ki"],
