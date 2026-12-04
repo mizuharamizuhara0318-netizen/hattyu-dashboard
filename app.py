@@ -1046,6 +1046,21 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
                     x["最終売上日"] = "—"
             comp_map[c_norm]["ALL"] = all_sorted
             
+    grp_sorted = grp_code.sort_values("date_fmt", ascending=False)
+        det_map[c_norm] = [
+            {
+                "期": r["ki"],
+                "日付": str(r["date_fmt"] or "—"),
+                "得意先名": r["cust"],
+                "数量": int(round(r["qty"])),
+                "金額": int(round(r["amount"])),
+                "担当者": str(r["staff"] or "")
+            }
+            for _, r in grp_sorted.head(80).iterrows()
+        ]
+
+    # ▼▼▼ ここに先ほどの過去期読み込みコードをそのまま貼り付け（先頭は半角スペース4つ） ▼▼▼    
+            
     stats_pack = {
         "this_w_qty": this_w_qty_map,
         "prev_w_qty": prev_w_qty_map,
