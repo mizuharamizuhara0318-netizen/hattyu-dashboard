@@ -778,7 +778,7 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
             try:
                 for root_d, _, files in os.walk(base_d):
                     for fn in files:
-                        if fn.lower().endswith(".csv") and not fn.startswith("~$") and ("yayoi_" in fn.lower() or "売上" in fn):
+                        if fn.lower().endswith(".csv") and not fn.startswith("~$") and "yayoi_past_summary" not in fn.lower() and ("yayoi_" in fn.lower() or "売上" in fn):
                             full_p = os.path.join(root_d, fn)
                             mtime_iso = datetime.datetime.fromtimestamp(os.path.getmtime(full_p)).strftime("%Y-%m-%d")
                             with open(full_p, "rb") as f:
@@ -849,7 +849,7 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
                 for f in res.get("files", []):
                     fn = f.get("name", "")
                     mt = f.get("modifiedTime", "")
-                    if not fn.lower().endswith(".csv") or fn.startswith("~$"):
+                    if not fn.lower().endswith(".csv") or fn.startswith("~$") or "yayoi_past_summary" in fn.lower():
                         continue
                     p_str = get_folder_path_str(f.get("parents", []))
                     # 2022年〜2025年の過去フォルダに入っているファイルはダウンロードしない
@@ -972,7 +972,7 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
             }
             for _, r in grp_sorted.head(80).iterrows()
         ]
-# ★ 過去期集約ファイル（yayoi_past_summary_74_77.csv）を1ファイルだけ高速読み込みして合算
+    # ★ 過去期集約ファイル（yayoi_past_summary_74_77.csv）を1ファイルだけ高速読み込みして合算
     past_df = pd.DataFrame()
     local_past = find_local_file(["yayoi_past_summary_74_77"], ".csv")
     if local_past:
@@ -1046,21 +1046,6 @@ def fetch_and_build_yayoi_sales_from_gdrive(up_sales_bytes, up_sales_name, targe
                     x["最終売上日"] = "—"
             comp_map[c_norm]["ALL"] = all_sorted
             
-        grp_sorted = grp_code.sort_values("date_fmt", ascending=False)
-        det_map[c_norm] = [
-            {
-                "期": r["ki"],
-                "日付": str(r["date_fmt"] or "—"),
-                "得意先名": r["cust"],
-                "数量": int(round(r["qty"])),
-                "金額": int(round(r["amount"])),
-                "担当者": str(r["staff"] or "")
-            }
-            for _, r in grp_sorted.head(80).iterrows()
-        ]
-
-    # ▼▼▼ ここに先ほどの過去期読み込みコードをそのまま貼り付け（先頭は半角スペース4つ） ▼▼▼    
-            
     stats_pack = {
         "this_w_qty": this_w_qty_map,
         "prev_w_qty": prev_w_qty_map,
@@ -1126,6 +1111,105 @@ def load_item_master(file_bytes_or_path):
                 continue
     return loaded
 
+def extract_theme_palette(xlsx_bytes: bytes) -> dict:
+    """xlsx内のxl/theme/theme1.xmlからテーマカラー定義を読み取る（失敗時はOffice標準）"""
+    palette = {
+        0: (255, 255, 255),  # lt1 (白)
+        1: (0, 0, 0),        # dk1 (黒)
+        2: (231, 230, 230),  # lt2 (薄いグレー)
+        3: (68, 84, 106),    # dk2 (青灰)
+        4: (91, 155, 213),   # accent1 (青)
+        5: (237, 125, 49),   # accent2 (オレンジ)
+        6: (165, 165, 165),  # accent3 (グレー)
+        7: (255, 192, 0),    # accent4 (黄)
+        8: (68, 114, 196),   # accent5 (濃青)
+        9: (112, 173, 71),   # accent6 (緑)
+    }
+    try:
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes), 'r') as z:
+            theme_name = next((n for n in z.namelist() if n.startswith('xl/theme/theme') and n.endswith('.xml')), None)
+            if not theme_name:
+                return palette
+            xml_txt = z.read(theme_name).decode('utf-8', errors='ignore')
+            tag_to_idx = [
+                ("lt1", 0), ("dk1", 1), ("lt2", 2), ("dk2", 3),
+                ("accent1", 4), ("accent2", 5), ("accent3", 6),
+                ("accent4", 7), ("accent5", 8), ("accent6", 9)
+            ]
+            for tag, idx in tag_to_idx:
+                m = re.search(rf'<a:{tag}>(.*?)</a:{tag}>', xml_txt, flags=re.DOTALL)
+                if m:
+                    inner = m.group(1)
+                    mc = re.search(r'(?:srgbClr[^>]*val|lastClr)="([0-9A-Fa-f]{6})"', inner)
+                    if mc:
+                        h = mc.group(1)
+                        palette[idx] = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except Exception:
+        pass
+    return palette
+
+def extract_cell_hex_color(cell, theme_palette: dict = None) -> str:
+    """openpyxlのセルから背景色（#RRGGBB）を取得。無色・白は空文字を返す"""
+    try:
+        fill = getattr(cell, "fill", None)
+        if not fill or not fill.fill_type or fill.fill_type == "none":
+            return ""
+        fg = fill.fgColor
+        if fg is None:
+            return ""
+
+        # 1. 直接RGB指定
+        if fg.type == "rgb":
+            rgb = str(fg.rgb or "").upper()
+            if rgb in ("", "00000000", "FFFFFFFF", "FFFFFF", "00FFFFFF"):
+                return ""
+            hex6 = rgb[-6:] if len(rgb) >= 6 else ""
+            if len(hex6) == 6 and hex6 != "FFFFFF":
+                return f"#{hex6}"
+            return ""
+
+        # 2. Excelテーマカラー（白・黒・グレーの濃淡等）
+        if fg.type == "theme":
+            pal = theme_palette or {
+                0: (255, 255, 255),
+                1: (0, 0, 0),
+                2: (231, 230, 230),
+                3: (68, 84, 106),
+                4: (91, 155, 213),
+                5: (237, 125, 49),
+                6: (165, 165, 165),
+                7: (255, 192, 0),
+                8: (68, 114, 196),
+                9: (112, 173, 71),
+            }
+            r, g, b = pal.get(fg.theme, (255, 255, 255))
+            tint = float(getattr(fg, "tint", 0.0) or 0.0)
+            if tint < 0:
+                r = int(round(r * (1.0 + tint)))
+                g = int(round(g * (1.0 + tint)))
+                b = int(round(b * (1.0 + tint)))
+            elif tint > 0:
+                r = int(round(r + (255 - r) * tint))
+                g = int(round(g + (255 - g) * tint))
+                b = int(round(b + (255 - b) * tint))
+            r, g, b = max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b))
+            if (r, g, b) == (255, 255, 255):
+                return ""
+            return f"#{r:02X}{g:02X}{b:02X}"
+
+        # 3. インデックスカラー（旧Excel形式）
+        if fg.type == "indexed":
+            from openpyxl.styles.colors import COLOR_INDEX
+            idx = fg.indexed
+            if isinstance(idx, int) and 0 <= idx < len(COLOR_INDEX) and idx != 64:
+                rgb = str(COLOR_INDEX[idx] or "").upper()
+                hex6 = rgb[-6:] if len(rgb) >= 6 else ""
+                if len(hex6) == 6 and hex6 not in ("FFFFFF", "000000"):
+                    return f"#{hex6}"
+    except Exception:
+        pass
+    return ""
+
 @st.cache_data
 def load_excel_master(file_source):
     raw_bytes = None
@@ -1154,9 +1238,29 @@ def load_excel_master(file_source):
             target_names.append(wb.sheetnames[0])
         target_names.extend(digit_sheets[-5:])
 
-        for sname in dict.fromkeys(target_names):
+        ordered_targets = list(dict.fromkeys(target_names))
+        main_s_name = ordered_targets[0]
+        if "マスター (新) (3)" in ordered_targets:
+            main_s_name = "マスター (新) (3)"
+        else:
+            for cand in reversed(ordered_targets):
+                if "マスター" in str(cand) or (str(cand).strip().isdigit() and len(str(cand).strip()) == 5):
+                    main_s_name = cand
+                    break
+
+        theme_palette = extract_theme_palette(raw_bytes)
+        target_row_colors = []
+        for sname in ordered_targets:
             ws = wb[sname]
-            all_sheets[sname] = pd.DataFrame(list(ws.iter_rows(values_only=True)))
+            if sname == main_s_name:
+                val_rows = []
+                for row_cells in ws.iter_rows(values_only=False):
+                    val_rows.append([c.value for c in row_cells])
+                    # 左側10列（No・センター・品番・商品区分など）の塗りつぶし色を記録
+                    target_row_colors.append([extract_cell_hex_color(c, theme_palette) for c in row_cells[:10]])
+                all_sheets[sname] = pd.DataFrame(val_rows)
+            else:
+                all_sheets[sname] = pd.DataFrame(list(ws.iter_rows(values_only=True)))
         wb.close()
     except Exception as ex:
         st.error(f"発注検討表の読み込みエラー: {ex}")
@@ -1230,7 +1334,7 @@ def load_excel_master(file_source):
             header_idx = idx
             break
 
-    h_row = [str(x).replace("\n", "").replace(" ", "").replace(" ", "") for x in target_df.iloc[header_idx].values]
+    h_row = [str(x).replace("\n", "").replace(" ", "").replace("\u3000", "") for x in target_df.iloc[header_idx].values]
     col_map = {}
     for i, c in enumerate(h_row):
         if "商品センター" in c and "center" not in col_map: col_map["center"] = i
@@ -1306,7 +1410,17 @@ def load_excel_master(file_source):
         rate_val = int(round(rate_raw * 100, 0)) if abs(rate_raw) <= 5.0 else int(round(rate_raw, 0))
         ndate_val = clean_arrival_date(r[c_ndate]) if (0 <= c_ndate < len(r)) else ""
 
+        # 行の塗りつぶし色（品番 → 商品区分 → センター → No の順で取得）
+        row_bg_hex = ""
+        if idx < len(target_row_colors):
+            r_cols = target_row_colors[idx]
+            for ci in (c_code, c_name, c_center, 0):
+                if 0 <= ci < len(r_cols) and r_cols[ci]:
+                    row_bg_hex = r_cols[ci]
+                    break
+
         items.append({
+            "行背景色": row_bg_hex,
             "No": int(to_num(r[0])) if not is_na_val(r[0]) else idx,
             "商品センター": clean_str(r[c_center]) if c_center < len(r) else "",
             "品番": hinban,
@@ -1956,6 +2070,10 @@ with tab1:
         .bg-zure-diff {{ background-color: #ffe4e6 !important; color: #be123c; font-weight: bold; }}
 
         tbody tr:hover td {{ filter: brightness(0.95); }}
+        tr.excel-row-bg td {{ background-color: var(--row-bg) !important; }}
+        tr.excel-row-bg .cell-input, tr.excel-row-bg .cell-input-point {{ background: rgba(255,255,255,0.82); color: #0f172a; }}
+        tr.excel-row-dark td {{ color: #f8fafc !important; }}
+        tr.excel-row-dark .click-link, tr.excel-row-dark .click-link-ki, tr.excel-row-dark .click-link-konki, tr.excel-row-dark .click-link-profit, tr.excel-row-dark .click-link-zure {{ color: #fef08a !important; }}
         .click-link {{ color: #0284c7; font-weight: bold; text-decoration: underline; cursor: pointer; display: block; width: 100%; }}
         .click-link-ki {{ color: #1e40af; font-weight: bold; text-decoration: underline; cursor: pointer; display: block; width: 100%; }}
         .click-link-konki {{ color: #c2410c; font-weight: bold; text-decoration: underline; cursor: pointer; display: block; width: 100%; }}
@@ -2533,7 +2651,6 @@ with tab1:
                 }}
 
                 html += `<tr class="${{rowCls}}" ${{rowStyle}}>
-                    <td class="w-no sticky-col-1">${{r["No"]}}</td>
                     <td class="w-no sticky-col-1">${{r["No"]}}</td>
                     <td class="w-center sticky-col-2">${{r["商品センター"]}}</td>
                     <td class="w-code sticky-col-3" title="${{r["品番"]}}"><span class="click-link" onclick="openModal(${{idx}}, 'yayoi', '')">${{r["品番"]}}</span></td>
