@@ -2519,7 +2519,21 @@ with tab1:
                 const thisWCls = (thisWVal > 0) ? "bg-week-hit" : "bg-hist-ki";
                 const badgeBg = r["急増"] ? "background:#fef08a; color:#b91c1c;" : (r["新商品"] ? "background:#dbeafe; color:#1d4ed8;" : (r["ABCランク"]==="A" ? "background:#ffedd5; color:#c2410c;" : ""));
 
-                html += `<tr>
+                const rowBg = r["行背景色"] || "";
+                let rowCls = "";
+                let rowStyle = "";
+                if (rowBg) {{
+                    rowCls = "excel-row-bg";
+                    rowStyle = `style="--row-bg: ${{rowBg}};"`;
+                    const mHex = rowBg.match(/^#([0-9A-Fa-f]{{2}})([0-9A-Fa-f]{{2}})([0-9A-Fa-f]{{2}})$/);
+                    if (mHex) {{
+                        const lum = 0.299 * parseInt(mHex[1], 16) + 0.587 * parseInt(mHex[2], 16) + 0.114 * parseInt(mHex[3], 16);
+                        if (lum < 130) rowCls += " excel-row-dark";
+                    }}
+                }}
+
+                html += `<tr class="${{rowCls}}" ${{rowStyle}}>
+                    <td class="w-no sticky-col-1">${{r["No"]}}</td>
                     <td class="w-no sticky-col-1">${{r["No"]}}</td>
                     <td class="w-center sticky-col-2">${{r["商品センター"]}}</td>
                     <td class="w-code sticky-col-3" title="${{r["品番"]}}"><span class="click-link" onclick="openModal(${{idx}}, 'yayoi', '')">${{r["品番"]}}</span></td>
